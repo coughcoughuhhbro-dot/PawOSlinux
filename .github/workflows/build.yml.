@@ -1,0 +1,266 @@
+name: Build PawOS ISO
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    container:
+      image: debian:trixie
+      options: --privileged
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y live-build ca-certificates xorriso mtools dosfstools squashfs-tools grub-efi-arm64-bin
+      - name: Configure PawOS
+        run: |
+          mkdir pawos && cd pawos
+          lb config \
+            --architectures arm64 \
+            --distribution trixie \
+            --archive-areas "main contrib non-free-firmware" \
+            --bootloaders grub-efi \
+            --binary-images iso-hybrid \
+            --debian-installer none \
+            --linux-flavours arm64 \
+            --iso-application "PawOS" \
+            --iso-volume "PAWOS" \
+            --bootappend-live "boot=live components username=paws hostname=pawos"
+          mkdir -p config/package-lists config/hooks/live
+          cat > config/package-lists/pawos.list.chroot <<'PKGS'
+          sudo
+          xfce4
+          xfce4-goodies
+          lightdm
+          lightdm-gtk-greeter
+          network-manager
+          network-manager-gnome
+          firefox-esr
+          thunar
+          xfce4-terminal
+          papirus-icon-theme
+          adwaita-icon-theme
+          librsvg2-common
+          fonts-noto
+          fonts-noto-color-emoji
+          PKGS
+          cat > config/hooks/live/0100-pawos.hook.chroot <<'HOOK'
+          #!/bin/bash
+          set -e
+          mkdir -p /usr/share/pawos/wallpapers /usr/share/pawos/iso /usr/share/pixmaps \
+            /usr/share/themes/PawOS/gtk-3.0 /usr/share/icons/PawOS /etc/gtk-3.0
+
+          # ---- identity ----
+          cat > /etc/os-release <<'EOF'
+          NAME="PawOS"
+          PRETTY_NAME="PawOS 1.0 Pastel Edition"
+          ID=pawos
+          ID_LIKE=debian
+          VERSION="1.0"
+          VERSION_ID="1.0"
+          VERSION_CODENAME=pastel
+          ANSI_COLOR="1;35"
+          HOME_URL="https://www.debian.org/"
+          EOF
+          cat > /etc/motd <<'EOF'
+
+            /\_/\
+           ( o.o )   Welcome to PawOS!
+            > ^ <
+
+            PawOS 1.0 — Pastel Edition
+            A little home for your digital paws.
+
+            Stay cozy. Stay curious. ♡
+
+          EOF
+          echo pawos > /etc/hostname
+          cat >> /etc/bash.bashrc <<'EOF'
+          [ -t 1 ] && cat /etc/motd
+          PS1='\[\e[38;5;211m\]🐾 \u\[\e[0m\]@\[\e[38;5;183m\]pawos \[\e[38;5;218m\]\w \[\e[0m\]♡ '
+          EOF
+
+          # ---- your palette + desktop config ----
+          cat > /usr/share/pawos/colors.conf <<'EOF'
+          BACKGROUND=#F9E8F0
+          PINK=#E8A6C2
+          BABY_BLUE=#DCEEF5
+          LAVENDER=#E7E0F5
+          VANILLA=#F8EBCF
+          TEXT=#6F5C7B
+          ACCENT=#B982A5
+          EOF
+          cat > /usr/share/pawos/desktop.conf <<'EOF'
+          [Desktop]
+          Name=PawOS
+          Version=1.0
+          Edition=Pastel
+          DesktopEnvironment=XFCE
+          Wallpaper=/usr/share/pawos/wallpapers/pawos-wallpaper.svg
+          IconTheme=PawOS
+          CursorTheme=Adwaita
+          AccentColor=#E8A6C2
+          EOF
+          cat > /usr/share/pawos/pawos-greeter.conf <<'EOF'
+          [greeter]
+          theme-name=PawOS
+          icon-theme-name=PawOS
+          font-name=Sans 11
+          background-color=#F9E8F0
+          default-user-image=/usr/share/pixmaps/pawos-logo.svg
+          EOF
+          cat > /usr/share/pawos/iso/isolinux.cfg <<'EOF'
+          # D-I config version 2.0
+          # search path for the c32 support libraries (libcom32, libutil etc.)
+          path 
+          prompt 0
+          timeout 0
+          include menu.cfg
+          default vesamenu.c32
+          EOF
+
+          # ---- GTK theme (fixed: now a real theme index + Adwaita base) ----
+          cat > /usr/share/themes/PawOS/index.theme <<'EOF'
+          [Desktop Entry]
+          Type=X-GNOME-Metatheme
+          Name=PawOS
+          Comment=Pastel PawOS desktop theme
+
+          [X-GNOME-Metatheme]
+          GtkTheme=PawOS
+          IconTheme=PawOS
+          EOF
+          {
+          echo '@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");'
+          cat <<'EOF'
+          @define-color theme_bg_color #F9E8F0;
+          @define-color theme_fg_color #6F5C7B;
+          @define-color theme_selected_bg_color #E8A6C2;
+          @define-color theme_selected_fg_color #FFFFFF;
+          @define-color theme_base_color #FFF9FC;
+          @define-color theme_text_color #6F5C7B;
+
+          window {
+              background-color: @theme_bg_color;
+              color: @theme_fg_color;
+          }
+
+          button {
+              background-color: #F5DCE9;
+              color: #6F5C7B;
+              border-radius: 12px;
+          }
+
+          entry {
+              background-color: #FFF9FC;
+              border-radius: 8px;
+          }
+          EOF
+          } > /usr/share/themes/PawOS/gtk-3.0/gtk.css
+
+          cat > /etc/gtk-3.0/settings.ini <<'EOF'
+          [Settings]
+          gtk-theme-name=PawOS
+          gtk-icon-theme-name=PawOS
+          gtk-font-name=Sans 10
+          gtk-cursor-theme-name=Adwaita
+          gtk-cursor-theme-size=24
+          EOF
+
+          # ---- icon theme (fixed: falls back to Papirus so icons actually show) ----
+          cat > /usr/share/icons/PawOS/index.theme <<'EOF'
+          [Icon Theme]
+          Name=PawOS
+          Comment=Soft pastel paw-print icon theme
+          Inherits=Papirus,Adwaita,hicolor
+          Directories=scalable
+
+          [scalable]
+          Size=48
+          Context=Applications
+          Type=Scalable
+          MinSize=16
+          MaxSize=512
+          EOF
+
+          # ---- wallpaper + logo ----
+          cat > /usr/share/pawos/wallpapers/pawos-wallpaper.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1920 1080">
+            <defs>
+              <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#F9E8F0"/><stop offset=".6" stop-color="#E7E0F5"/><stop offset="1" stop-color="#F8EBCF"/>
+              </linearGradient>
+              <g id="paw" fill="#E8A6C2">
+                <ellipse cx="0" cy="22" rx="30" ry="24"/>
+                <ellipse cx="-34" cy="-14" rx="11" ry="15" transform="rotate(-20 -34 -14)"/>
+                <ellipse cx="-12" cy="-30" rx="11" ry="16"/>
+                <ellipse cx="12" cy="-30" rx="11" ry="16"/>
+                <ellipse cx="34" cy="-14" rx="11" ry="15" transform="rotate(20 34 -14)"/>
+              </g>
+            </defs>
+            <rect width="1920" height="1080" fill="url(#g)"/>
+            <g opacity=".6">
+              <use xlink:href="#paw" transform="translate(220 200) rotate(-15) scale(1.6)"/>
+              <use xlink:href="#paw" transform="translate(1500 160) rotate(20) scale(1.2)"/>
+              <use xlink:href="#paw" transform="translate(900 520) rotate(8) scale(2)"/>
+              <use xlink:href="#paw" transform="translate(300 860) rotate(25) scale(1.3)"/>
+              <use xlink:href="#paw" transform="translate(1650 840) rotate(-20) scale(1.7)"/>
+            </g>
+            <text x="960" y="980" font-family="sans-serif" font-size="56" fill="#B982A5" text-anchor="middle">PawOS</text>
+          </svg>
+          EOF
+          cat > /usr/share/pixmaps/pawos-logo.svg <<'EOF'
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120">
+            <circle r="58" fill="#F9E8F0"/>
+            <g fill="#E8A6C2">
+              <ellipse cx="0" cy="18" rx="24" ry="19"/>
+              <ellipse cx="-27" cy="-12" rx="9" ry="12" transform="rotate(-20 -27 -12)"/>
+              <ellipse cx="-10" cy="-25" rx="9" ry="13"/>
+              <ellipse cx="10" cy="-25" rx="9" ry="13"/>
+              <ellipse cx="27" cy="-12" rx="9" ry="12" transform="rotate(20 27 -12)"/>
+            </g>
+          </svg>
+          EOF
+
+          # ---- XFCE defaults ----
+          X=/etc/xdg/xfce4/xfconf/xfce-perchannel-xml; mkdir -p $X
+          cat > $X/xsettings.xml <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xsettings" version="1.0">
+            <property name="Net" type="empty">
+              <property name="ThemeName" type="string" value="PawOS"/>
+              <property name="IconThemeName" type="string" value="PawOS"/>
+            </property>
+            <property name="Gtk" type="empty">
+              <property name="FontName" type="string" value="Sans 10"/>
+              <property name="CursorThemeName" type="string" value="Adwaita"/>
+            </property>
+          </channel>
+          EOF
+          {
+          echo '<?xml version="1.0" encoding="UTF-8"?>'
+          echo '<channel name="xfce4-desktop" version="1.0"><property name="backdrop" type="empty"><property name="screen0" type="empty">'
+          for m in monitor0 monitorVNC-0 monitorVirtual-1; do
+            echo "<property name=\"$m\" type=\"empty\"><property name=\"workspace0\" type=\"empty\"><property name=\"image-style\" type=\"int\" value=\"5\"/><property name=\"last-image\" type=\"string\" value=\"/usr/share/pawos/wallpapers/pawos-wallpaper.svg\"/></property></property>"
+          done
+          echo '</property></property></channel>'
+          } > $X/xfce4-desktop.xml
+
+
+          mkdir -p /etc/lightdm
+          cp /usr/share/pawos/pawos-greeter.conf /etc/lightdm/lightdm-gtk-greeter.conf
+          sed -i 's#background-color=.*#background=/usr/share/pawos/wallpapers/pawos-wallpaper.svg#' /etc/lightdm/lightdm-gtk-greeter.conf
+          echo "PawOS hook done"
+
+          HOOK
+          chmod +x config/hooks/live/0100-pawos.hook.chroot
+      - name: Build ISO
+        run: |
+          cd pawos
+          lb build
+      - name: Upload ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: pawos-iso
+          path: pawos/*.iso
